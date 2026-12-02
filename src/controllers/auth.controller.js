@@ -107,3 +107,183 @@ const register = asyncHandler(async (req, res) => {
     );
 });
 
+// ── 2. Login ──────────────────────────────────────────────────────────────────
+const login = asyncHandler(async (req, res) => {
+  const { email, password } = req.body;
+
+  // Fetch user WITH password and refreshTokenHash fields (normally excluded)
+  const user = await User.findOne({ email }).select(
+    "+password +refreshTokenHash +passwordChangedAt"
+  );
+
+  if (!user) {
+    throw new ApiError(401, "Invalid email or password");
+  }
+
+  // Verify password
+  const isPasswordValid = await bcrypt.compare(password, user.password);
+  if (!isPasswordValid) {
+    throw new ApiError(401, "Invalid email or password");
+  }
+
+  // Guard: account must be active
+  if (!user.isActive) {
+    throw new ApiError(
+      403,
+      "Your account has been deactivated. Please contact support."
+    );
+  }
+
+  // Guard: email must be verified
+  if (!user.isEmailVerified) {
+    throw new ApiError(
+      403,
+      "Please verify your email address before logging in. Check your inbox for the OTP."
+    );
+  }
+
+  // Generate tokens
+  const accessToken = generateAccessToken({ userId: user._id, role: user.role });
+  const refreshToken = generateRefreshToken({ userId: user._id });
+
+  // Store hashed refresh token
+  user.refreshTokenHash = hashToken(refreshToken);
+  await user.save({ validateBeforeSave: false });
+
+  // Set cookies
+  attachAuthCookies(res, accessToken, refreshToken);
+
+  // Build safe user payload (no sensitive data)
+  const safeUser = {
+    _id: user._id,
+    fullName: user.fullName,
+    email: user.email,
+    phone: user.phone,
+    role: user.role,
+    profileImage: user.profileImage,
+    isEmailVerified: user.isEmailVerified,
+  };
+
+  return res
+    .status(200)
+    .json(new ApiResponse(200, "Login successful", { user: safeUser, accessToken }));
+});
+
+// ── 3a. Verify Email ──────────────────────────────────────────────────────────
+const verifyEmail = asyncHandler(async (req, res) => {
+  const { email, otp } = req.body;
+
+  const user = await User.findOne({ email }).select(
+    "+emailVerificationOTPHash +emailVerificationOTPExpiry"
+  );
+
+  if (!user) {
+    throw new ApiError(404, "No account found with this email address");
+  }
+
+  if (user.isEmailVerified) {
+    throw new ApiError(400, "Email is already verified");
+  }
+
+  if (!user.emailVerificationOTPHash || !user.emailVerificationOTPExpiry) {
+    throw new ApiError(400, "No OTP found. Please request a new one.");
+  }
+
+  // Check expiry
+  if (user.emailVerificationOTPExpiry < new Date()) {
+    throw new ApiError(400, "OTP has expired. Please request a new one.");
+  }
+
+  // Verify OTP
+  const isOTPValid = await verifyOTP(otp, user.emailVerificationOTPHash);
+  if (!isOTPValid) {
+    throw new ApiError(400, "Invalid OTP. Please try again.");
+  }
+
+  // Mark as verified and clear OTP fields
+  user.isEmailVerified = true;
+  user.emailVerificationOTPHash = undefined;
+  user.emailVerificationOTPExpiry = undefined;
+  user.otpResendCount = 0;
+  user.otpResendWindowStart = undefined;
+  await user.save({ validateBeforeSave: false });
+
+  return res
+    .status(200)
+    .json(new ApiResponse(200, "Email verified successfully. You can now log in."));
+});
+
+// ── 3b. Resend Verification OTP ───────────────────────────────────────────────
+const resendVerification = asyncHandler(async (req, res) => {
+  const { email } = req.body;
+
+  const user = await User.findOne({ email }).select(
+    "+emailVerificationOTPHash +emailVerificationOTPExpiry +otpResendCount +otpResendWindowStart"
+  );
+
+  if (!user) {
+    // Generic message to prevent email enumeration
+    return res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          "If this email is registered and unverified, a new OTP has been sent."
+        )
+      );
+  }
+
+  if (user.isEmailVerified) {
+    throw new ApiError(400, "This email is already verified.");
+  }
+
+  // ── Rate limiting: max OTP_RESEND_LIMIT resends per OTP_RESEND_WINDOW_HOURS ─
+  const windowStart = user.otpResendWindowStart || new Date(0);
+  const windowExpiry = new Date(
+    windowStart.getTime() + OTP_RESEND_WINDOW_HOURS * 60 * 60 * 1000
+  );
+  const now = new Date();
+
+  if (now < windowExpiry && user.otpResendCount >= OTP_RESEND_LIMIT) {
+    const minutesLeft = Math.ceil((windowExpiry - now) / 60000);
+    throw new ApiError(
+      429,
+      `Too many OTP requests. Please wait ${minutesLeft} minute(s) before requesting again.`
+    );
+  }
+
+  // Reset window if expired
+  if (now >= windowExpiry) {
+    user.otpResendCount = 0;
+    user.otpResendWindowStart = now;
+  }
+
+  // Generate new OTP
+  const otp = generateOTP();
+  const otpHash = await hashOTP(otp);
+
+  user.emailVerificationOTPHash = otpHash;
+  user.emailVerificationOTPExpiry = getOTPExpiry();
+  user.otpResendCount = (user.otpResendCount || 0) + 1;
+  if (!user.otpResendWindowStart || now >= windowExpiry) {
+    user.otpResendWindowStart = now;
+  }
+
+  await user.save({ validateBeforeSave: false });
+
+  try {
+    await sendVerificationEmail(email, user.fullName, otp);
+  } catch (err) {
+    console.error("⚠️  Failed to resend OTP:", err.message);
+  }
+
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        "If this email is registered and unverified, a new OTP has been sent."
+      )
+    );
+});
+
