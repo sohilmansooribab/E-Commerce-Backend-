@@ -1,11 +1,3 @@
-/**
- * @file auth.controller.js
- * @description All authentication logic: register, login, email verification,
- * forgot/reset password, logout, and token refresh.
- *
- * Every handler uses asyncHandler so errors bubble to the global handler.
- */
-
 const bcrypt = require("bcryptjs");
 const { User } = require("../models/User.model");
 const ApiError = require("../utils/ApiError");
@@ -34,29 +26,19 @@ const {
   sendPasswordResetEmail,
 } = require("../services/email.service");
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-/**
- * Set both auth cookies on the response.
- */
 const attachAuthCookies = (res, accessToken, refreshToken) => {
   res.cookie("accessToken", accessToken, cookieOptions(ACCESS_TOKEN_MAX_AGE));
   res.cookie("refreshToken", refreshToken, cookieOptions(REFRESH_TOKEN_MAX_AGE));
 };
 
-/**
- * Clear both auth cookies.
- */
 const clearAuthCookies = (res) => {
   res.clearCookie("accessToken");
   res.clearCookie("refreshToken");
 };
 
-// ── 1. Register ───────────────────────────────────────────────────────────────
 const register = asyncHandler(async (req, res) => {
   const { fullName, email, phone, password } = req.body;
 
-  // Check for duplicates (atomic, indexed queries)
   const existingEmail = await User.findOne({ email });
   if (existingEmail) {
     throw new ApiError(409, "An account with this email already exists");
@@ -67,16 +49,13 @@ const register = asyncHandler(async (req, res) => {
     throw new ApiError(409, "An account with this phone number already exists");
   }
 
-  // Hash password
   const saltRounds = Number(process.env.BCRYPT_SALT_ROUNDS) || 12;
   const passwordHash = await bcrypt.hash(password, saltRounds);
 
-  // Generate OTP
   const otp = generateOTP();
   const otpHash = await hashOTP(otp);
   const otpExpiry = getOTPExpiry();
 
-  // Create user
   const user = await User.create({
     fullName,
     email,
@@ -88,12 +67,10 @@ const register = asyncHandler(async (req, res) => {
     otpResendWindowStart: new Date(),
   });
 
-  // Send OTP email (non-blocking — failure should not roll back registration)
   try {
     await sendVerificationEmail(email, fullName, otp);
   } catch (emailErr) {
     console.error("⚠️  Failed to send verification email:", emailErr.message);
-    // User is created; they can resend OTP later
   }
 
   return res
@@ -107,11 +84,9 @@ const register = asyncHandler(async (req, res) => {
     );
 });
 
-// ── 2. Login ──────────────────────────────────────────────────────────────────
 const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
 
-  // Fetch user WITH password and refreshTokenHash fields (normally excluded)
   const user = await User.findOne({ email }).select(
     "+password +refreshTokenHash +passwordChangedAt"
   );
@@ -120,13 +95,11 @@ const login = asyncHandler(async (req, res) => {
     throw new ApiError(401, "Invalid email or password");
   }
 
-  // Verify password
   const isPasswordValid = await bcrypt.compare(password, user.password);
   if (!isPasswordValid) {
     throw new ApiError(401, "Invalid email or password");
   }
 
-  // Guard: account must be active
   if (!user.isActive) {
     throw new ApiError(
       403,
@@ -134,7 +107,6 @@ const login = asyncHandler(async (req, res) => {
     );
   }
 
-  // Guard: email must be verified
   if (!user.isEmailVerified) {
     throw new ApiError(
       403,
@@ -142,18 +114,14 @@ const login = asyncHandler(async (req, res) => {
     );
   }
 
-  // Generate tokens
   const accessToken = generateAccessToken({ userId: user._id, role: user.role });
   const refreshToken = generateRefreshToken({ userId: user._id });
 
-  // Store hashed refresh token
   user.refreshTokenHash = hashToken(refreshToken);
   await user.save({ validateBeforeSave: false });
 
-  // Set cookies
   attachAuthCookies(res, accessToken, refreshToken);
 
-  // Build safe user payload (no sensitive data)
   const safeUser = {
     _id: user._id,
     fullName: user.fullName,
@@ -169,7 +137,6 @@ const login = asyncHandler(async (req, res) => {
     .json(new ApiResponse(200, "Login successful", { user: safeUser, accessToken }));
 });
 
-// ── 3a. Verify Email ──────────────────────────────────────────────────────────
 const verifyEmail = asyncHandler(async (req, res) => {
   const { email, otp } = req.body;
 
@@ -189,18 +156,15 @@ const verifyEmail = asyncHandler(async (req, res) => {
     throw new ApiError(400, "No OTP found. Please request a new one.");
   }
 
-  // Check expiry
   if (user.emailVerificationOTPExpiry < new Date()) {
     throw new ApiError(400, "OTP has expired. Please request a new one.");
   }
 
-  // Verify OTP
   const isOTPValid = await verifyOTP(otp, user.emailVerificationOTPHash);
   if (!isOTPValid) {
     throw new ApiError(400, "Invalid OTP. Please try again.");
   }
 
-  // Mark as verified and clear OTP fields
   user.isEmailVerified = true;
   user.emailVerificationOTPHash = undefined;
   user.emailVerificationOTPExpiry = undefined;
@@ -213,7 +177,6 @@ const verifyEmail = asyncHandler(async (req, res) => {
     .json(new ApiResponse(200, "Email verified successfully. You can now log in."));
 });
 
-// ── 3b. Resend Verification OTP ───────────────────────────────────────────────
 const resendVerification = asyncHandler(async (req, res) => {
   const { email } = req.body;
 
@@ -222,7 +185,6 @@ const resendVerification = asyncHandler(async (req, res) => {
   );
 
   if (!user) {
-    // Generic message to prevent email enumeration
     return res
       .status(200)
       .json(
@@ -237,7 +199,6 @@ const resendVerification = asyncHandler(async (req, res) => {
     throw new ApiError(400, "This email is already verified.");
   }
 
-  // ── Rate limiting: max OTP_RESEND_LIMIT resends per OTP_RESEND_WINDOW_HOURS ─
   const windowStart = user.otpResendWindowStart || new Date(0);
   const windowExpiry = new Date(
     windowStart.getTime() + OTP_RESEND_WINDOW_HOURS * 60 * 60 * 1000
@@ -252,13 +213,11 @@ const resendVerification = asyncHandler(async (req, res) => {
     );
   }
 
-  // Reset window if expired
   if (now >= windowExpiry) {
     user.otpResendCount = 0;
     user.otpResendWindowStart = now;
   }
 
-  // Generate new OTP
   const otp = generateOTP();
   const otpHash = await hashOTP(otp);
 
@@ -287,13 +246,11 @@ const resendVerification = asyncHandler(async (req, res) => {
     );
 });
 
-// ── 4a. Forgot Password ───────────────────────────────────────────────────────
 const forgotPassword = asyncHandler(async (req, res) => {
   const { email } = req.body;
 
   const user = await User.findOne({ email });
 
-  // Always return success to prevent email enumeration
   const genericResponse = new ApiResponse(
     200,
     "If an account with this email exists, you will receive a password reset link."
@@ -303,9 +260,8 @@ const forgotPassword = asyncHandler(async (req, res) => {
     return res.status(200).json(genericResponse);
   }
 
-  // Generate secure reset token
   const { rawToken, hashedToken } = generateSecureToken();
-  const expiry = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+  const expiry = new Date(Date.now() + 15 * 60 * 1000);
 
   user.passwordResetTokenHash = hashedToken;
   user.passwordResetExpiry = expiry;
@@ -316,7 +272,6 @@ const forgotPassword = asyncHandler(async (req, res) => {
   try {
     await sendPasswordResetEmail(email, user.fullName, resetLink);
   } catch (err) {
-    // Roll back token if email fails
     user.passwordResetTokenHash = undefined;
     user.passwordResetExpiry = undefined;
     await user.save({ validateBeforeSave: false });
@@ -326,11 +281,9 @@ const forgotPassword = asyncHandler(async (req, res) => {
   return res.status(200).json(genericResponse);
 });
 
-// ── 4b. Reset Password ────────────────────────────────────────────────────────
 const resetPassword = asyncHandler(async (req, res) => {
   const { token, password } = req.body;
 
-  // Hash incoming token for comparison
   const hashedToken = hashToken(token);
 
   const user = await User.findOne({
@@ -342,19 +295,16 @@ const resetPassword = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Password reset token is invalid or has expired.");
   }
 
-  // Hash new password
   const saltRounds = Number(process.env.BCRYPT_SALT_ROUNDS) || 12;
   user.password = await bcrypt.hash(password, saltRounds);
   user.passwordChangedAt = new Date();
 
-  // Invalidate existing sessions
   user.refreshTokenHash = undefined;
   user.passwordResetTokenHash = undefined;
   user.passwordResetExpiry = undefined;
 
   await user.save({ validateBeforeSave: false });
 
-  // Clear cookies in case user is logged in on same device
   clearAuthCookies(res);
 
   return res
@@ -367,9 +317,7 @@ const resetPassword = asyncHandler(async (req, res) => {
     );
 });
 
-// ── 5a. Logout ────────────────────────────────────────────────────────────────
 const logout = asyncHandler(async (req, res) => {
-  // req.user is set by the auth middleware
   await User.findByIdAndUpdate(
     req.user._id,
     { $unset: { refreshTokenHash: "" } },
@@ -383,7 +331,6 @@ const logout = asyncHandler(async (req, res) => {
     .json(new ApiResponse(200, "Logged out successfully."));
 });
 
-// ── 5b. Refresh Access Token ──────────────────────────────────────────────────
 const refreshAccessToken = asyncHandler(async (req, res) => {
   const incomingRefreshToken =
     req.cookies?.refreshToken || req.body?.refreshToken;
@@ -392,7 +339,6 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
     throw new ApiError(401, "Refresh token not found. Please log in again.");
   }
 
-  // Verify JWT signature
   let decoded;
   try {
     decoded = verifyRefreshToken(incomingRefreshToken);
@@ -400,17 +346,14 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
     throw new ApiError(401, "Invalid or expired refresh token. Please log in again.");
   }
 
-  // Fetch user with stored hash
   const user = await User.findById(decoded.userId).select("+refreshTokenHash");
 
   if (!user) {
     throw new ApiError(401, "User not found. Please log in again.");
   }
 
-  // Prevent refresh token reuse (rotation + DB check)
   const incomingHash = hashToken(incomingRefreshToken);
   if (!user.refreshTokenHash || user.refreshTokenHash !== incomingHash) {
-    // Possible token theft — invalidate all sessions
     user.refreshTokenHash = undefined;
     await user.save({ validateBeforeSave: false });
     clearAuthCookies(res);
@@ -424,7 +367,6 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
     throw new ApiError(403, "Account deactivated. Please contact support.");
   }
 
-  // Rotate tokens
   const newAccessToken = generateAccessToken({ userId: user._id, role: user.role });
   const newRefreshToken = generateRefreshToken({ userId: user._id });
 
