@@ -287,3 +287,83 @@ const resendVerification = asyncHandler(async (req, res) => {
     );
 });
 
+// ── 4a. Forgot Password ───────────────────────────────────────────────────────
+const forgotPassword = asyncHandler(async (req, res) => {
+  const { email } = req.body;
+
+  const user = await User.findOne({ email });
+
+  // Always return success to prevent email enumeration
+  const genericResponse = new ApiResponse(
+    200,
+    "If an account with this email exists, you will receive a password reset link."
+  );
+
+  if (!user || !user.isActive) {
+    return res.status(200).json(genericResponse);
+  }
+
+  // Generate secure reset token
+  const { rawToken, hashedToken } = generateSecureToken();
+  const expiry = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+
+  user.passwordResetTokenHash = hashedToken;
+  user.passwordResetExpiry = expiry;
+  await user.save({ validateBeforeSave: false });
+
+  const resetLink = `${process.env.FRONTEND_URL}/reset-password?token=${rawToken}`;
+
+  try {
+    await sendPasswordResetEmail(email, user.fullName, resetLink);
+  } catch (err) {
+    // Roll back token if email fails
+    user.passwordResetTokenHash = undefined;
+    user.passwordResetExpiry = undefined;
+    await user.save({ validateBeforeSave: false });
+    throw new ApiError(500, "Failed to send password reset email. Please try again.");
+  }
+
+  return res.status(200).json(genericResponse);
+});
+
+// ── 4b. Reset Password ────────────────────────────────────────────────────────
+const resetPassword = asyncHandler(async (req, res) => {
+  const { token, password } = req.body;
+
+  // Hash incoming token for comparison
+  const hashedToken = hashToken(token);
+
+  const user = await User.findOne({
+    passwordResetTokenHash: hashedToken,
+    passwordResetExpiry: { $gt: new Date() },
+  }).select("+passwordResetTokenHash +passwordResetExpiry +refreshTokenHash");
+
+  if (!user) {
+    throw new ApiError(400, "Password reset token is invalid or has expired.");
+  }
+
+  // Hash new password
+  const saltRounds = Number(process.env.BCRYPT_SALT_ROUNDS) || 12;
+  user.password = await bcrypt.hash(password, saltRounds);
+  user.passwordChangedAt = new Date();
+
+  // Invalidate existing sessions
+  user.refreshTokenHash = undefined;
+  user.passwordResetTokenHash = undefined;
+  user.passwordResetExpiry = undefined;
+
+  await user.save({ validateBeforeSave: false });
+
+  // Clear cookies in case user is logged in on same device
+  clearAuthCookies(res);
+
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        "Password has been reset successfully. Please log in with your new password."
+      )
+    );
+});
+
