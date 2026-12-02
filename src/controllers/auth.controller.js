@@ -367,3 +367,88 @@ const resetPassword = asyncHandler(async (req, res) => {
     );
 });
 
+// ── 5a. Logout ────────────────────────────────────────────────────────────────
+const logout = asyncHandler(async (req, res) => {
+  // req.user is set by the auth middleware
+  await User.findByIdAndUpdate(
+    req.user._id,
+    { $unset: { refreshTokenHash: "" } },
+    { new: true }
+  );
+
+  clearAuthCookies(res);
+
+  return res
+    .status(200)
+    .json(new ApiResponse(200, "Logged out successfully."));
+});
+
+// ── 5b. Refresh Access Token ──────────────────────────────────────────────────
+const refreshAccessToken = asyncHandler(async (req, res) => {
+  const incomingRefreshToken =
+    req.cookies?.refreshToken || req.body?.refreshToken;
+
+  if (!incomingRefreshToken) {
+    throw new ApiError(401, "Refresh token not found. Please log in again.");
+  }
+
+  // Verify JWT signature
+  let decoded;
+  try {
+    decoded = verifyRefreshToken(incomingRefreshToken);
+  } catch {
+    throw new ApiError(401, "Invalid or expired refresh token. Please log in again.");
+  }
+
+  // Fetch user with stored hash
+  const user = await User.findById(decoded.userId).select("+refreshTokenHash");
+
+  if (!user) {
+    throw new ApiError(401, "User not found. Please log in again.");
+  }
+
+  // Prevent refresh token reuse (rotation + DB check)
+  const incomingHash = hashToken(incomingRefreshToken);
+  if (!user.refreshTokenHash || user.refreshTokenHash !== incomingHash) {
+    // Possible token theft — invalidate all sessions
+    user.refreshTokenHash = undefined;
+    await user.save({ validateBeforeSave: false });
+    clearAuthCookies(res);
+    throw new ApiError(
+      401,
+      "Refresh token is invalid or already used. Please log in again."
+    );
+  }
+
+  if (!user.isActive) {
+    throw new ApiError(403, "Account deactivated. Please contact support.");
+  }
+
+  // Rotate tokens
+  const newAccessToken = generateAccessToken({ userId: user._id, role: user.role });
+  const newRefreshToken = generateRefreshToken({ userId: user._id });
+
+  user.refreshTokenHash = hashToken(newRefreshToken);
+  await user.save({ validateBeforeSave: false });
+
+  attachAuthCookies(res, newAccessToken, newRefreshToken);
+
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(200, "Access token refreshed successfully.", {
+        accessToken: newAccessToken,
+      })
+    );
+});
+
+module.exports = {
+  register,
+  login,
+  verifyEmail,
+  resendVerification,
+  forgotPassword,
+  resetPassword,
+  logout,
+  refreshAccessToken,
+};
