@@ -142,7 +142,6 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ email: 1 });
 userSchema.index({ phone: 1 });
 userSchema.index({ passwordResetTokenHash: 1 });
-userSchema.index({ emailVerificationOTPExpiry: 1 }, { expireAfterSeconds: 0 });
 
 // ── Helper: did password change after a JWT was issued? ────────────────────
 userSchema.methods.passwordChangedAfter = function (jwtIssuedAt) {
