@@ -9,10 +9,15 @@
  */
 
 const ApiError = require("../utils/ApiError");
+const upload = require("./upload.middleware");
 
 // eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, next) => {
   let error = err;
+
+  if (req.file?.path) {
+    upload.removeProfileFileSync(req.file.path);
+  }
 
   // ── Convert known error types to ApiError ──────────────────────────────────
 
@@ -34,6 +39,15 @@ const errorHandler = (err, req, res, next) => {
   if (err.name === "ValidationError") {
     const messages = Object.values(err.errors).map((e) => e.message);
     error = new ApiError(400, messages.join(". "));
+  }
+
+  // Multer file upload errors
+  if (err.name === "MulterError") {
+    if (err.code === "LIMIT_FILE_SIZE") {
+      error = new ApiError(413, "Uploaded file is too large. Maximum size is 2 MB.");
+    } else {
+      error = new ApiError(400, err.message || "File upload failed.");
+    }
   }
 
   // JWT
