@@ -6,13 +6,40 @@
  */
 
 const multer = require("multer");
+const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const ApiError = require("../utils/ApiError");
 
+const PROFILE_UPLOAD_DIR = path.resolve(__dirname, "../../uploads/profiles");
+
+const ensureUploadDir = () => {
+  fs.mkdirSync(PROFILE_UPLOAD_DIR, { recursive: true });
+};
+
+ensureUploadDir();
+
+const removeProfileFileSync = (filePath) => {
+  if (!filePath || typeof filePath !== "string") return;
+  const resolved = path.resolve(filePath);
+  if (!resolved.startsWith(PROFILE_UPLOAD_DIR + path.sep)) return;
+  try {
+    fs.unlinkSync(resolved);
+  } catch (err) {
+    if (err.code !== "ENOENT") {
+      console.error("⚠️  Failed to remove profile file:", err.message);
+    }
+  }
+};
+
 const storage = multer.diskStorage({
   destination(req, file, cb) {
-    cb(null, path.join(__dirname, "../../uploads/profiles"));
+    try {
+      ensureUploadDir();
+      cb(null, PROFILE_UPLOAD_DIR);
+    } catch (err) {
+      cb(err);
+    }
   },
   filename(req, file, cb) {
     const uniqueSuffix = crypto.randomBytes(16).toString("hex");
@@ -35,5 +62,8 @@ const upload = multer({
   limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB
   fileFilter,
 });
+
+upload.PROFILE_UPLOAD_DIR = PROFILE_UPLOAD_DIR;
+upload.removeProfileFileSync = removeProfileFileSync;
 
 module.exports = upload;
