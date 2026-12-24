@@ -70,11 +70,28 @@ const otpLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+/** Email verification: 10 attempts per 15 minutes per IP */
+const verifyEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: {
+    success: false,
+    message: "Too many email verification attempts. Please try again after 15 minutes.",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // ── Routes ────────────────────────────────────────────────────────────────────
 
 router.post("/register", validate(registerSchema), register);
 router.post("/login", loginLimiter, validate(loginSchema), login);
-router.post("/verify-email", validate(verifyEmailSchema), verifyEmail);
+router.post(
+  "/verify-email",
+  verifyEmailLimiter,
+  validate(verifyEmailSchema),
+  verifyEmail
+);
 router.post(
   "/resend-verification",
   otpLimiter,
