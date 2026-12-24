@@ -18,6 +18,7 @@ const {
   hashOTP,
   verifyOTP,
   getOTPExpiry,
+  MAX_OTP_ATTEMPTS,
   OTP_RESEND_LIMIT,
   OTP_RESEND_WINDOW_HOURS,
 } = require("../utils/otp.utils");
@@ -63,6 +64,7 @@ const register = asyncHandler(async (req, res) => {
     password: passwordHash,
     emailVerificationOTPHash: otpHash,
     emailVerificationOTPExpiry: otpExpiry,
+    emailVerificationOTPAttempts: 0,
     otpResendCount: 1,
     otpResendWindowStart: new Date(),
   });
@@ -141,7 +143,7 @@ const verifyEmail = asyncHandler(async (req, res) => {
   const { email, otp } = req.body;
 
   const user = await User.findOne({ email }).select(
-    "+emailVerificationOTPHash +emailVerificationOTPExpiry"
+    "+emailVerificationOTPHash +emailVerificationOTPExpiry +emailVerificationOTPAttempts"
   );
 
   if (!user) {
@@ -153,7 +155,23 @@ const verifyEmail = asyncHandler(async (req, res) => {
   }
 
   if (!user.emailVerificationOTPHash || !user.emailVerificationOTPExpiry) {
+    if ((user.emailVerificationOTPAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+      throw new ApiError(
+        429,
+        "Maximum incorrect OTP attempts reached. Your OTP has been invalidated. Please request a new one."
+      );
+    }
     throw new ApiError(400, "No OTP found. Please request a new one.");
+  }
+
+  if ((user.emailVerificationOTPAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+    user.emailVerificationOTPHash = undefined;
+    user.emailVerificationOTPExpiry = undefined;
+    await user.save({ validateBeforeSave: false });
+    throw new ApiError(
+      429,
+      "Maximum incorrect OTP attempts reached. Your OTP has been invalidated. Please request a new one."
+    );
   }
 
   if (user.emailVerificationOTPExpiry < new Date()) {
@@ -162,12 +180,30 @@ const verifyEmail = asyncHandler(async (req, res) => {
 
   const isOTPValid = await verifyOTP(otp, user.emailVerificationOTPHash);
   if (!isOTPValid) {
-    throw new ApiError(400, "Invalid OTP. Please try again.");
+    user.emailVerificationOTPAttempts = (user.emailVerificationOTPAttempts || 0) + 1;
+
+    if (user.emailVerificationOTPAttempts >= MAX_OTP_ATTEMPTS) {
+      user.emailVerificationOTPHash = undefined;
+      user.emailVerificationOTPExpiry = undefined;
+      await user.save({ validateBeforeSave: false });
+      throw new ApiError(
+        429,
+        "Maximum incorrect OTP attempts reached. Your OTP has been invalidated. Please request a new one."
+      );
+    }
+
+    await user.save({ validateBeforeSave: false });
+    const remaining = MAX_OTP_ATTEMPTS - user.emailVerificationOTPAttempts;
+    throw new ApiError(
+      400,
+      `Invalid OTP. Please try again. ${remaining} attempt(s) remaining.`
+    );
   }
 
   user.isEmailVerified = true;
   user.emailVerificationOTPHash = undefined;
   user.emailVerificationOTPExpiry = undefined;
+  user.emailVerificationOTPAttempts = 0;
   user.otpResendCount = 0;
   user.otpResendWindowStart = undefined;
   await user.save({ validateBeforeSave: false });
@@ -223,6 +259,7 @@ const resendVerification = asyncHandler(async (req, res) => {
 
   user.emailVerificationOTPHash = otpHash;
   user.emailVerificationOTPExpiry = getOTPExpiry();
+  user.emailVerificationOTPAttempts = 0;
   user.otpResendCount = (user.otpResendCount || 0) + 1;
   if (!user.otpResendWindowStart || now >= windowExpiry) {
     user.otpResendWindowStart = now;
@@ -335,7 +372,7 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
   const incomingRefreshToken =
     req.cookies?.refreshToken || req.body?.refreshToken;
 
-  if (!incomingRefreshToken) {
+  if (!incomingRefreshToken || typeof incomingRefreshToken !== "string") {
     throw new ApiError(401, "Refresh token not found. Please log in again.");
   }
 
