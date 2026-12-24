@@ -12,7 +12,7 @@ const { User } = require("../models/User.model");
 const ApiError = require("../utils/ApiError");
 const ApiResponse = require("../utils/ApiResponse");
 const asyncHandler = require("../utils/asyncHandler");
-const { hashToken } = require("../utils/token.utils");
+const upload = require("../middleware/upload.middleware");
 
 // ── GET /api/users/profile ────────────────────────────────────────────────────
 const getProfile = asyncHandler(async (req, res) => {
@@ -49,6 +49,7 @@ const updateProfile = asyncHandler(async (req, res) => {
   }
 
   // Handle profile image upload (multer middleware adds req.file)
+  const previousProfileImage = req.user.profileImage;
   if (req.file) {
     updates.profileImage = `/uploads/profiles/${req.file.filename}`;
   }
@@ -61,6 +62,15 @@ const updateProfile = asyncHandler(async (req, res) => {
     new: true,
     runValidators: true,
   });
+
+  if (req.file && previousProfileImage) {
+    const oldFilename = path.basename(previousProfileImage);
+    if (oldFilename && oldFilename !== req.file.filename) {
+      upload.removeProfileFileSync(
+        path.join(upload.PROFILE_UPLOAD_DIR, oldFilename)
+      );
+    }
+  }
 
   return res
     .status(200)
