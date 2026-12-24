@@ -19,6 +19,7 @@ const {
 const authenticate = require("../middleware/authenticate.middleware");
 const validate = require("../middleware/validate.middleware");
 const upload = require("../middleware/upload.middleware");
+const { sanitizeInputs } = require("../middleware/sanitize.middleware");
 
 const {
   updateProfileSchema,
@@ -33,6 +34,7 @@ router.get("/profile", getProfile);
 router.patch(
   "/profile",
   upload.single("profileImage"),
+  sanitizeInputs,
   validate(updateProfileSchema),
   updateProfile
 );
