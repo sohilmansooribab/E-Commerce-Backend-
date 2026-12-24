@@ -81,6 +81,11 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false,
     },
+    emailVerificationOTPAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
     otpResendCount: {
       type: Number,
       default: 0,
@@ -126,6 +131,7 @@ const userSchema = new mongoose.Schema(
         delete ret.refreshTokenHash;
         delete ret.emailVerificationOTPHash;
         delete ret.emailVerificationOTPExpiry;
+        delete ret.emailVerificationOTPAttempts;
         delete ret.passwordResetTokenHash;
         delete ret.passwordResetExpiry;
         delete ret.otpResendCount;
