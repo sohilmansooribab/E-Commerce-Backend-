@@ -7,6 +7,8 @@
  * @returns {string} HTML string
  */
 
+const escapeHtml = require("../utils/htmlEscape");
+
 const verificationEmailTemplate = (fullName, otp) => `
 <!DOCTYPE html>
 <html lang="en">
@@ -32,7 +34,7 @@ const verificationEmailTemplate = (fullName, otp) => `
       <h1>🛒 E-Commerce Store</h1>
     </div>
     <div class="body">
-      <p>Hi <strong>${fullName}</strong>,</p>
+      <p>Hi <strong>${escapeHtml(fullName)}</strong>,</p>
       <p>Thank you for creating an account. Please use the OTP below to verify your email address:</p>
       <div class="otp-box">
         <div class="otp-code">${otp}</div>
