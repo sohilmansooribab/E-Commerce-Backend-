@@ -7,6 +7,8 @@
  * @returns {string} HTML string
  */
 
+const escapeHtml = require("../utils/htmlEscape");
+
 const passwordResetEmailTemplate = (fullName, resetLink) => `
 <!DOCTYPE html>
 <html lang="en">
@@ -32,7 +34,7 @@ const passwordResetEmailTemplate = (fullName, resetLink) => `
       <h1>🔒 Password Reset Request</h1>
     </div>
     <div class="body">
-      <p>Hi <strong>${fullName}</strong>,</p>
+      <p>Hi <strong>${escapeHtml(fullName)}</strong>,</p>
       <p>We received a request to reset your password. Click the button below to set a new password:</p>
       <div style="text-align:center;">
         <a class="btn" href="${resetLink}">Reset Password</a>
