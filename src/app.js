@@ -11,9 +11,9 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const path = require("path");
 
-const connectDB = require("./config/db");
 const authRoutes = require("./routes/auth.routes");
 const userRoutes = require("./routes/user.routes");
+const { sanitizeInputs } = require("./middleware/sanitize.middleware");
 const errorHandler = require("./middleware/errorHandler.middleware");
 const ApiError = require("./utils/ApiError");
 
@@ -47,6 +47,7 @@ app.use(
 app.use(express.json({ limit: "10kb" }));         // Guard against large payloads
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 app.use(cookieParser());
+app.use(sanitizeInputs);
 
 // ── Static Files (uploaded images) ───────────────────────────────────────────
 app.use("/uploads", express.static(path.join(__dirname, "../uploads")));
