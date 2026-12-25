@@ -9,6 +9,7 @@ const bcrypt = require("bcryptjs");
 
 const OTP_LENGTH = 6;
 const OTP_EXPIRY_MINUTES = 10;
+const MAX_OTP_ATTEMPTS = 5;
 const OTP_RESEND_LIMIT = 3;        // Max resends per window
 const OTP_RESEND_WINDOW_HOURS = 1; // Window duration
 
@@ -55,6 +56,7 @@ module.exports = {
   verifyOTP,
   getOTPExpiry,
   OTP_EXPIRY_MINUTES,
+  MAX_OTP_ATTEMPTS,
   OTP_RESEND_LIMIT,
   OTP_RESEND_WINDOW_HOURS,
 };
